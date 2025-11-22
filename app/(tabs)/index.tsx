@@ -27,6 +27,10 @@ export default function App() {
   const [recording, setRecording] = useState<Audio.Recording | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
 
+  // ✏️ NEW: State for Editing
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editText, setEditText] = useState('');
+
   useEffect(() => {
     loadNotes();
   }, []);
@@ -52,6 +56,29 @@ export default function App() {
     }
   };
 
+  // --- ✏️ EDIT FUNCTIONS ---
+  const startEditing = (id: string, currentContent: string) => {
+    setEditingId(id);
+    setEditText(currentContent);
+  };
+
+  const saveEdit = () => {
+    if (editingId) {
+      const updatedNotes = notes.map(note => 
+        note.id === editingId ? { ...note, content: editText } : note
+      );
+      setNotes(updatedNotes);
+      setEditingId(null);
+      setEditText('');
+    }
+  };
+
+  const cancelEdit = () => {
+    setEditingId(null);
+    setEditText('');
+  };
+
+  // --- SHARE & DELETE ---
   const handleShare = async (text: string) => {
     try {
       await Share.share({ message: text });
@@ -60,7 +87,14 @@ export default function App() {
     }
   };
 
-  // --- RECORDING LOGIC (Unchanged) ---
+  const handleDelete = (id: string) => {
+    Alert.alert("Delete Note", "Are you sure?", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Delete", style: "destructive", onPress: () => setNotes(notes.filter(n => n.id !== id)) }
+    ]);
+  };
+
+  // --- RECORDING LOGIC ---
   async function startRecording() {
     try {
       const permission = await Audio.requestPermissionsAsync();
@@ -133,18 +167,10 @@ export default function App() {
     setText('');
   };
 
-  const handleDelete = (id: string) => {
-    Alert.alert("Delete Note", "Are you sure?", [
-      { text: "Cancel", style: "cancel" },
-      { text: "Delete", style: "destructive", onPress: () => setNotes(notes.filter(n => n.id !== id)) }
-    ]);
-  };
-
   return (
     <View style={styles.container}>
       <StatusBar barStyle="dark-content" />
       
-      {/* HEADER */}
       <View style={styles.header}>
         <View>
           <Text style={styles.headerTitle}>Voice Notes</Text>
@@ -155,7 +181,6 @@ export default function App() {
         </View>
       </View>
 
-      {/* NOTES LIST */}
       <ScrollView contentContainerStyle={styles.listContent}>
         {notes.length === 0 ? (
           <View style={styles.emptyState}>
@@ -167,66 +192,96 @@ export default function App() {
             <View key={note.id} style={styles.card}>
               <View style={styles.cardHeader}>
                 <Text style={styles.dateText}>{note.date}</Text>
-                <View style={styles.actions}>
-                  <TouchableOpacity onPress={() => handleShare(note.content)} style={styles.iconBtn}>
-                    <Ionicons name="share-outline" size={18} color="#666" />
-                  </TouchableOpacity>
-                  <TouchableOpacity onPress={() => handleDelete(note.id)} style={styles.iconBtn}>
-                    <Ionicons name="trash-outline" size={18} color="#FF5252" />
-                  </TouchableOpacity>
-                </View>
+                
+                {/* ACTIONS BAR */}
+                {editingId === note.id ? (
+                   // Edit Mode Actions
+                   <View style={styles.actions}>
+                     <TouchableOpacity onPress={saveEdit} style={styles.iconBtn}>
+                       <Ionicons name="checkmark-circle" size={22} color="#4CAF50" />
+                     </TouchableOpacity>
+                     <TouchableOpacity onPress={cancelEdit} style={styles.iconBtn}>
+                       <Ionicons name="close-circle" size={22} color="#999" />
+                     </TouchableOpacity>
+                   </View>
+                ) : (
+                   // Normal Mode Actions
+                   <View style={styles.actions}>
+                     <TouchableOpacity onPress={() => startEditing(note.id, note.content)} style={styles.iconBtn}>
+                       <Ionicons name="pencil-outline" size={18} color="#666" />
+                     </TouchableOpacity>
+                     <TouchableOpacity onPress={() => handleShare(note.content)} style={styles.iconBtn}>
+                       <Ionicons name="share-outline" size={18} color="#666" />
+                     </TouchableOpacity>
+                     <TouchableOpacity onPress={() => handleDelete(note.id)} style={styles.iconBtn}>
+                       <Ionicons name="trash-outline" size={18} color="#FF5252" />
+                     </TouchableOpacity>
+                   </View>
+                )}
               </View>
-              <Text style={styles.noteText}>{note.content}</Text>
+
+              {/* CONTENT AREA */}
+              {editingId === note.id ? (
+                <TextInput 
+                  style={styles.editInput}
+                  value={editText}
+                  onChangeText={setEditText}
+                  multiline
+                  autoFocus
+                />
+              ) : (
+                <Text style={styles.noteText}>{note.content}</Text>
+              )}
             </View>
           ))
         )}
         <View style={{ height: 120 }} /> 
       </ScrollView>
 
-      {/* FLOATING INPUT BAR */}
       <KeyboardAvoidingView 
         behavior={Platform.OS === "ios" ? "padding" : "height"}
         style={styles.inputWrapper}
       >
-        <View style={styles.floatingBar}>
-          <TouchableOpacity 
-            onPress={recording ? stopRecording : startRecording} 
-            style={[styles.micButton, recording && styles.micButtonActive]}
-            disabled={isProcessing}
-          >
-             {isProcessing ? (
-               <ActivityIndicator color="white" size="small" />
-             ) : (
-               <Ionicons name={recording ? "stop" : "mic"} size={24} color="white" />
-             )}
-          </TouchableOpacity>
-          
-          <TextInput 
-            style={styles.input}
-            placeholder={recording ? "Listening..." : "Type a note..."}
-            value={text}
-            onChangeText={setText}
-            multiline
-            editable={!isProcessing}
-            placeholderTextColor="#999"
-          />
-          
-          {text.length > 0 && (
-            <TouchableOpacity onPress={handleSaveNote} style={styles.sendButton}>
-              <Ionicons name="arrow-up" size={20} color="white" />
+        {!editingId && ( // Hide bottom bar when editing a note to avoid clutter
+          <View style={styles.floatingBar}>
+            <TouchableOpacity 
+              onPress={recording ? stopRecording : startRecording} 
+              style={[styles.micButton, recording && styles.micButtonActive]}
+              disabled={isProcessing}
+            >
+               {isProcessing ? (
+                 <ActivityIndicator color="white" size="small" />
+               ) : (
+                 <Ionicons name={recording ? "stop" : "mic"} size={24} color="white" />
+               )}
             </TouchableOpacity>
-          )}
-        </View>
+            
+            <TextInput 
+              style={styles.input}
+              placeholder={recording ? "Listening..." : "Type a note..."}
+              value={text}
+              onChangeText={setText}
+              multiline
+              editable={!isProcessing}
+              placeholderTextColor="#999"
+            />
+            
+            {text.length > 0 && (
+              <TouchableOpacity onPress={handleSaveNote} style={styles.sendButton}>
+                <Ionicons name="arrow-up" size={20} color="white" />
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
       </KeyboardAvoidingView>
     </View>
   );
 }
 
-// ✨ NEW MODERN STYLES ✨
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F7F9FC', // Very light blue-grey
+    backgroundColor: '#F7F9FC',
   },
   header: {
     paddingTop: 60,
@@ -314,6 +369,15 @@ const styles = StyleSheet.create({
     lineHeight: 24,
     fontWeight: '400',
   },
+  editInput: {
+    fontSize: 16,
+    color: '#333',
+    lineHeight: 24,
+    minHeight: 50,
+    borderBottomWidth: 1,
+    borderBottomColor: '#0A84FF',
+    paddingBottom: 5,
+  },
   inputWrapper: {
     position: 'absolute',
     bottom: 30,
@@ -325,7 +389,7 @@ const styles = StyleSheet.create({
   floatingBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#222', // Dark floating bar
+    backgroundColor: '#222',
     paddingVertical: 8,
     paddingHorizontal: 8,
     borderRadius: 35,
@@ -347,7 +411,7 @@ const styles = StyleSheet.create({
     marginRight: 10,
   },
   micButtonActive: {
-    backgroundColor: '#FF453A', // iOS Red
+    backgroundColor: '#FF453A',
   },
   input: {
     flex: 1,
@@ -361,7 +425,7 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: '#0A84FF', // iOS Blue
+    backgroundColor: '#0A84FF',
     justifyContent: 'center',
     alignItems: 'center',
     marginLeft: 10,
