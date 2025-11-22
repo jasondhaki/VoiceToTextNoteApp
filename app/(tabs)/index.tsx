@@ -1,98 +1,238 @@
-import { Image } from 'expo-image';
-import { Platform, StyleSheet } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Audio } from 'expo-av';
+import React, { useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View
+} from 'react-native';
 
-import { HelloWave } from '@/components/hello-wave';
-import ParallaxScrollView from '@/components/parallax-scroll-view';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { Link } from 'expo-router';
+// 👇👇👇 PASTE YOUR GROQ API KEY HERE 👇👇👇
+const GROQ_API_KEY = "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"; 
+// 👆👆👆 KEEP THE QUOTES! 👆👆👆
 
-export default function HomeScreen() {
+export default function App() {
+  const [notes, setNotes] = useState<any[]>([]);
+  const [text, setText] = useState('');
+  const [recording, setRecording] = useState<Audio.Recording | null>(null);
+  const [isProcessing, setIsProcessing] = useState(false);
+
+  // Load notes when app starts
+  useEffect(() => {
+    loadNotes();
+  }, []);
+
+  // Save notes whenever they change
+  useEffect(() => {
+    saveNotesToStorage(notes);
+  }, [notes]);
+
+  const loadNotes = async () => {
+    try {
+      const storedNotes = await AsyncStorage.getItem('notes');
+      if (storedNotes) setNotes(JSON.parse(storedNotes));
+    } catch (error) {
+      console.log('Error loading notes', error);
+    }
+  };
+
+  const saveNotesToStorage = async (updatedNotes: any[]) => {
+    try {
+      await AsyncStorage.setItem('notes', JSON.stringify(updatedNotes));
+    } catch (error) {
+      console.log('Error saving notes', error);
+    }
+  };
+
+  // --- 🎙️ VOICE RECORDING LOGIC ---
+
+  async function startRecording() {
+    try {
+      // 1. Request Permission
+      const permission = await Audio.requestPermissionsAsync();
+      if (permission.status !== 'granted') {
+        Alert.alert("Permission denied", "Enable microphone access in settings to record.");
+        return;
+      }
+
+      // 2. Setup Audio Mode
+      await Audio.setAudioModeAsync({
+        allowsRecordingIOS: true,
+        playsInSilentModeIOS: true,
+      });
+
+      // 3. Start Recording
+      const { recording } = await Audio.Recording.createAsync(
+        Audio.RecordingOptionsPresets.HIGH_QUALITY
+      );
+      setRecording(recording);
+    } catch (err) {
+      console.error('Failed to start recording', err);
+      Alert.alert("Error", "Could not start microphone.");
+    }
+  }
+
+  async function stopRecording() {
+    if (!recording) return;
+
+    setIsProcessing(true); // Show loading spinner
+    setRecording(null);
+
+    try {
+      // 1. Stop and get file path
+      await recording.stopAndUnloadAsync();
+      const uri = recording.getURI(); 
+
+      if (!uri) return;
+
+      // 2. Prepare file for upload
+      const formData = new FormData();
+      formData.append('file', {
+        uri: uri,
+        type: 'audio/m4a', 
+        name: 'audio.m4a',
+      } as any);
+      formData.append('model', 'whisper-large-v3'); // Groq's super fast model
+
+      // 3. Send to AI
+      const response = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${GROQ_API_KEY}`,
+          'Content-Type': 'multipart/form-data',
+        },
+        body: formData,
+      });
+
+      const data = await response.json();
+
+      if (data.text) {
+        // Success! Add text to input
+        setText(prev => (prev ? prev + " " + data.text : data.text));
+      } else {
+        console.log("API Error:", data);
+        Alert.alert("Transcription Failed", "Check your API Key in the code.");
+      }
+
+    } catch (error) {
+      console.error("Upload error:", error);
+      Alert.alert("Error", "Could not connect to the server.");
+    } finally {
+      setIsProcessing(false); // Hide spinner
+    }
+  }
+
+  // --- UI LOGIC ---
+
+  const handleSaveNote = () => {
+    if (text.trim().length === 0) return;
+
+    const newNote = {
+      id: Date.now().toString(),
+      content: text,
+      date: new Date().toLocaleDateString(),
+    };
+
+    setNotes([newNote, ...notes]);
+    setText('');
+  };
+
+  const handleDelete = (id: string) => {
+    Alert.alert(
+      "Delete Note",
+      "Are you sure?",
+      [
+        { text: "Cancel", style: "cancel" },
+        { 
+          text: "Delete", 
+          style: "destructive", 
+          onPress: () => setNotes(notes.filter(n => n.id !== id)) 
+        }
+      ]
+    );
+  };
+
   return (
-    <ParallaxScrollView
-      headerBackgroundColor={{ light: '#A1CEDC', dark: '#1D3D47' }}
-      headerImage={
-        <Image
-          source={require('@/assets/images/partial-react-logo.png')}
-          style={styles.reactLogo}
-        />
-      }>
-      <ThemedView style={styles.titleContainer}>
-        <ThemedText type="title">Welcome!</ThemedText>
-        <HelloWave />
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 1: Try it</ThemedText>
-        <ThemedText>
-          Edit <ThemedText type="defaultSemiBold">app/(tabs)/index.tsx</ThemedText> to see changes.
-          Press{' '}
-          <ThemedText type="defaultSemiBold">
-            {Platform.select({
-              ios: 'cmd + d',
-              android: 'cmd + m',
-              web: 'F12',
-            })}
-          </ThemedText>{' '}
-          to open developer tools.
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <Link href="/modal">
-          <Link.Trigger>
-            <ThemedText type="subtitle">Step 2: Explore</ThemedText>
-          </Link.Trigger>
-          <Link.Preview />
-          <Link.Menu>
-            <Link.MenuAction title="Action" icon="cube" onPress={() => alert('Action pressed')} />
-            <Link.MenuAction
-              title="Share"
-              icon="square.and.arrow.up"
-              onPress={() => alert('Share pressed')}
-            />
-            <Link.Menu title="More" icon="ellipsis">
-              <Link.MenuAction
-                title="Delete"
-                icon="trash"
-                destructive
-                onPress={() => alert('Delete pressed')}
-              />
-            </Link.Menu>
-          </Link.Menu>
-        </Link>
+    <View style={styles.container}>
+      <View style={styles.header}>
+        <Text style={styles.headerTitle}>Voice Notes</Text>
+        <Text style={styles.headerCount}>{notes.length} saved</Text>
+      </View>
 
-        <ThemedText>
-          {`Tap the Explore tab to learn more about what's included in this starter app.`}
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 3: Get a fresh start</ThemedText>
-        <ThemedText>
-          {`When you're ready, run `}
-          <ThemedText type="defaultSemiBold">npm run reset-project</ThemedText> to get a fresh{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> directory. This will move the current{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> to{' '}
-          <ThemedText type="defaultSemiBold">app-example</ThemedText>.
-        </ThemedText>
-      </ThemedView>
-    </ParallaxScrollView>
+      <ScrollView style={styles.notesList}>
+        {notes.map((note) => (
+          <View key={note.id} style={styles.card}>
+            <Text style={styles.noteText}>{note.content}</Text>
+            <View style={styles.cardFooter}>
+              <Text style={styles.dateText}>{note.date}</Text>
+              <TouchableOpacity onPress={() => handleDelete(note.id)}>
+                <Ionicons name="trash-outline" size={20} color="#ff4444" />
+              </TouchableOpacity>
+            </View>
+          </View>
+        ))}
+        <View style={{ height: 100 }} /> 
+      </ScrollView>
+
+      <KeyboardAvoidingView 
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        style={styles.inputWrapper}
+      >
+        <View style={styles.inputContainer}>
+          
+          {/* MICROPHONE BUTTON */}
+          <TouchableOpacity 
+            onPress={recording ? stopRecording : startRecording} 
+            style={[styles.micButton, recording && styles.micButtonActive]}
+            disabled={isProcessing}
+          >
+             {isProcessing ? (
+               <ActivityIndicator color="white" />
+             ) : (
+               <Ionicons name={recording ? "stop" : "mic"} size={24} color="white" />
+             )}
+          </TouchableOpacity>
+          
+          <TextInput 
+            style={styles.input}
+            placeholder={recording ? "Listening..." : "Type or speak..."}
+            value={text}
+            onChangeText={setText}
+            multiline
+            editable={!isProcessing}
+          />
+          
+          <TouchableOpacity onPress={handleSaveNote} style={styles.sendButton}>
+            <Ionicons name="arrow-up" size={24} color="white" />
+          </TouchableOpacity>
+        </View>
+      </KeyboardAvoidingView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  titleContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  stepContainer: {
-    gap: 8,
-    marginBottom: 8,
-  },
-  reactLogo: {
-    height: 178,
-    width: 290,
-    bottom: 0,
-    left: 0,
-    position: 'absolute',
-  },
+  container: { flex: 1, backgroundColor: '#F5F5F5', paddingTop: 60 },
+  header: { paddingHorizontal: 20, marginBottom: 20 },
+  headerTitle: { fontSize: 32, fontWeight: 'bold', color: '#333' },
+  headerCount: { color: '#888', fontSize: 14 },
+  notesList: { flex: 1, paddingHorizontal: 20 },
+  card: { backgroundColor: 'white', padding: 20, borderRadius: 15, marginBottom: 15, shadowColor: "#000", shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.1, shadowRadius: 4, elevation: 3 },
+  noteText: { fontSize: 16, color: '#333', lineHeight: 24 },
+  cardFooter: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 15, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#f0f0f0' },
+  dateText: { color: '#aaa', fontSize: 12 },
+  inputWrapper: { position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: 'transparent' },
+  inputContainer: { flexDirection: 'row', alignItems: 'center', padding: 15, paddingBottom: 40, backgroundColor: 'white', borderTopWidth: 1, borderTopColor: '#eee' },
+  input: { flex: 1, backgroundColor: '#f0f0f0', borderRadius: 25, paddingHorizontal: 20, paddingVertical: 10, marginHorizontal: 10, fontSize: 16, maxHeight: 100 },
+  micButton: { width: 45, height: 45, borderRadius: 25, backgroundColor: '#ff4757', justifyContent: 'center', alignItems: 'center' },
+  micButtonActive: { backgroundColor: '#ff0000', borderWidth: 3, borderColor: '#ffcccc' },
+  sendButton: { width: 45, height: 45, borderRadius: 25, backgroundColor: '#2ed573', justifyContent: 'center', alignItems: 'center' },
 });
