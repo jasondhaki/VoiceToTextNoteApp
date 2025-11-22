@@ -17,39 +17,50 @@ import {
   View
 } from 'react-native';
 
-// 👇👇👇 PASTE YOUR GROQ API KEY HERE 👇👇👇
+// 🔐 SECURE KEY FROM VAULT
 const GROQ_API_KEY = process.env.EXPO_PUBLIC_GROQ_API_KEY;
-// 👆👆👆 KEEP THE QUOTES! 👆👆👆
 
 export default function App() {
   const [notes, setNotes] = useState<any[]>([]);
   const [text, setText] = useState('');
   const [recording, setRecording] = useState<Audio.Recording | null>(null);
+  
+  // 🔄 Loading states
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isMagicLoading, setIsMagicLoading] = useState<string | null>(null);
+  const [isLoaded, setIsLoaded] = useState(false); // 🛡️ Prevents wiping data on startup
 
-  // ✏️ EDIT STATE
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editText, setEditText] = useState('');
-
-  // 🔍 SEARCH STATE (NEW)
   const [searchQuery, setSearchQuery] = useState('');
 
+  // 1. Load Notes on Startup
   useEffect(() => {
-    loadNotes();
+    const load = async () => {
+      try {
+        const storedNotes = await AsyncStorage.getItem('notes');
+        if (storedNotes) {
+          setNotes(JSON.parse(storedNotes));
+        }
+      } catch (error) {
+        console.log('Error loading notes', error);
+      } finally {
+        setIsLoaded(true); // 🛡️ Unlock saving only after loading is done
+      }
+    };
+    load();
+
+    if (!GROQ_API_KEY) {
+      console.error("🚨 API KEY IS MISSING! Check .env file");
+    }
   }, []);
 
+  // 2. Save Notes (Only if loaded!)
   useEffect(() => {
-    saveNotesToStorage(notes);
-  }, [notes]);
-
-  const loadNotes = async () => {
-    try {
-      const storedNotes = await AsyncStorage.getItem('notes');
-      if (storedNotes) setNotes(JSON.parse(storedNotes));
-    } catch (error) {
-      console.log('Error loading notes', error);
+    if (isLoaded) {
+      saveNotesToStorage(notes);
     }
-  };
+  }, [notes, isLoaded]);
 
   const saveNotesToStorage = async (updatedNotes: any[]) => {
     try {
@@ -59,10 +70,49 @@ export default function App() {
     }
   };
 
-  // --- FILTER LOGIC (NEW) ---
   const filteredNotes = notes.filter(note => 
-    note.content.toLowerCase().includes(searchQuery.toLowerCase())
+    note.content.toLowerCase().includes(searchQuery.toLowerCase()) ||
+    (note.title && note.title.toLowerCase().includes(searchQuery.toLowerCase()))
   );
+
+  // --- 🪄 MAGIC TITLE FUNCTION (FIXED: NO AMNESIA) ---
+  const generateTitle = async (noteId: string, content: string) => {
+    if (!GROQ_API_KEY) return;
+
+    setIsMagicLoading(noteId);
+    try {
+      const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${GROQ_API_KEY}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          messages: [
+            { role: "system", content: "You are a helpful assistant. Generate a very short, specific title (3-5 words max) for the user's text. Do not use quotes." },
+            { role: "user", content: content }
+          ],
+          model: "llama-3.3-70b-versatile", 
+        })
+      });
+
+      if (!response.ok) throw new Error("API Error");
+
+      const data = await response.json();
+      const newTitle = data.choices[0]?.message?.content?.trim();
+
+      if (newTitle) {
+        // ✅ FIX: Use 'prevNotes' to ensure we don't overwrite new data
+        setNotes(prevNotes => prevNotes.map(n => 
+          n.id === noteId ? { ...n, title: newTitle } : n
+        ));
+      }
+    } catch (error) {
+      console.log("Magic failed silently");
+    } finally {
+      setIsMagicLoading(null);
+    }
+  };
 
   // --- EDIT FUNCTIONS ---
   const startEditing = (id: string, currentContent: string) => {
@@ -72,10 +122,9 @@ export default function App() {
 
   const saveEdit = () => {
     if (editingId) {
-      const updatedNotes = notes.map(note => 
+      setNotes(prevNotes => prevNotes.map(note => 
         note.id === editingId ? { ...note, content: editText } : note
-      );
-      setNotes(updatedNotes);
+      ));
       setEditingId(null);
       setEditText('');
     }
@@ -86,7 +135,6 @@ export default function App() {
     setEditText('');
   };
 
-  // --- SHARE & DELETE ---
   const handleShare = async (text: string) => {
     try {
       await Share.share({ message: text });
@@ -98,7 +146,7 @@ export default function App() {
   const handleDelete = (id: string) => {
     Alert.alert("Delete Note", "Are you sure?", [
       { text: "Cancel", style: "cancel" },
-      { text: "Delete", style: "destructive", onPress: () => setNotes(notes.filter(n => n.id !== id)) }
+      { text: "Delete", style: "destructive", onPress: () => setNotes(prev => prev.filter(n => n.id !== id)) }
     ]);
   };
 
@@ -107,7 +155,7 @@ export default function App() {
     try {
       const permission = await Audio.requestPermissionsAsync();
       if (permission.status !== 'granted') {
-        Alert.alert("Permission denied", "Enable microphone access in settings to record.");
+        Alert.alert("Permission denied", "Enable microphone access.");
         return;
       }
       await Audio.setAudioModeAsync({
@@ -119,7 +167,6 @@ export default function App() {
       );
       setRecording(recording);
     } catch (err) {
-      console.error('Failed to start recording', err);
       Alert.alert("Error", "Could not start microphone.");
     }
   }
@@ -134,12 +181,10 @@ export default function App() {
       const uri = recording.getURI(); 
       if (!uri) return;
 
+      if (!GROQ_API_KEY) throw new Error("API Key missing");
+
       const formData = new FormData();
-      formData.append('file', {
-        uri: uri,
-        type: 'audio/m4a', 
-        name: 'audio.m4a',
-      } as any);
+      formData.append('file', { uri, type: 'audio/m4a', name: 'audio.m4a' } as any);
       formData.append('model', 'whisper-large-v3');
 
       const response = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
@@ -151,14 +196,14 @@ export default function App() {
         body: formData,
       });
 
+      if (!response.ok) throw new Error("Upload Failed");
+
       const data = await response.json();
       if (data.text) {
         setText(prev => (prev ? prev + " " + data.text : data.text));
-      } else {
-        Alert.alert("Transcription Failed", "Check your API Key.");
-      }
-    } catch (error) {
-      Alert.alert("Error", "Could not connect to the server.");
+      } 
+    } catch (error: any) {
+      Alert.alert("Error", "Could not transcribe audio.");
     } finally {
       setIsProcessing(false);
     }
@@ -166,20 +211,24 @@ export default function App() {
 
   const handleSaveNote = () => {
     if (text.trim().length === 0) return;
+    const newId = Date.now().toString();
     const newNote = {
-      id: Date.now().toString(),
+      id: newId,
       content: text,
       date: new Date().toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
+      title: ''
     };
-    setNotes([newNote, ...notes]);
+    
+    // ✅ FIX: Use 'prev' to always add to the current list, never replace it
+    setNotes(prev => [newNote, ...prev]);
     setText('');
+    generateTitle(newId, text);
   };
 
   return (
     <View style={styles.container}>
       <StatusBar barStyle="dark-content" />
       
-      {/* HEADER */}
       <View style={styles.header}>
         <View>
           <Text style={styles.headerTitle}>Voice Notes</Text>
@@ -190,7 +239,6 @@ export default function App() {
         </View>
       </View>
 
-      {/* 🔍 NEW: SEARCH BAR */}
       <View style={styles.searchContainer}>
         <Ionicons name="search" size={20} color="#999" style={styles.searchIcon} />
         <TextInput 
@@ -210,8 +258,7 @@ export default function App() {
       <ScrollView contentContainerStyle={styles.listContent}>
         {filteredNotes.length === 0 ? (
           <View style={styles.emptyState}>
-             {/* Logic: If searching but no results vs If no notes at all */}
-            {notes.length > 0 && searchQuery.length > 0 ? (
+             {notes.length > 0 && searchQuery.length > 0 ? (
                <>
                  <Ionicons name="search-outline" size={60} color="#E0E0E0" />
                  <Text style={styles.emptyText}>No notes found</Text>
@@ -227,9 +274,16 @@ export default function App() {
           filteredNotes.map((note) => (
             <View key={note.id} style={styles.card}>
               <View style={styles.cardHeader}>
-                <Text style={styles.dateText}>{note.date}</Text>
+                <View style={{ flex: 1 }}>
+                  {note.title ? (
+                    <Text style={styles.noteTitle}>{note.title}</Text>
+                  ) : (
+                    <Text style={styles.dateText}>
+                      {isMagicLoading === note.id ? "✨ Creating title..." : note.date}
+                    </Text>
+                  )}
+                </View>
                 
-                {/* ACTIONS BAR */}
                 {editingId === note.id ? (
                    <View style={styles.actions}>
                      <TouchableOpacity onPress={saveEdit} style={styles.iconBtn}>
@@ -241,6 +295,14 @@ export default function App() {
                    </View>
                 ) : (
                    <View style={styles.actions}>
+                     <TouchableOpacity onPress={() => generateTitle(note.id, note.content)} style={styles.iconBtn}>
+                        {isMagicLoading === note.id ? (
+                          <ActivityIndicator size="small" color="#6C63FF" />
+                        ) : (
+                          <Ionicons name="sparkles" size={18} color="#6C63FF" />
+                        )}
+                     </TouchableOpacity>
+                     
                      <TouchableOpacity onPress={() => startEditing(note.id, note.content)} style={styles.iconBtn}>
                        <Ionicons name="pencil-outline" size={18} color="#666" />
                      </TouchableOpacity>
@@ -254,7 +316,6 @@ export default function App() {
                 )}
               </View>
 
-              {/* CONTENT AREA */}
               {editingId === note.id ? (
                 <TextInput 
                   style={styles.editInput}
@@ -266,6 +327,8 @@ export default function App() {
               ) : (
                 <Text style={styles.noteText}>{note.content}</Text>
               )}
+              
+              {note.title && <Text style={styles.bottomDate}>{note.date}</Text>}
             </View>
           ))
         )}
@@ -313,176 +376,33 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#F7F9FC',
-  },
-  header: {
-    paddingTop: 60,
-    paddingBottom: 10, // Reduced slightly
-    paddingHorizontal: 24,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: '#fff',
-  },
-  headerTitle: {
-    fontSize: 28,
-    fontWeight: '800',
-    color: '#1A1A1A',
-    letterSpacing: -0.5,
-  },
-  headerSubtitle: {
-    color: '#8E8E93',
-    fontSize: 13,
-    marginTop: 4,
-    fontWeight: '600',
-  },
-  avatarPlaceholder: {
-    width: 40,
-    height: 40,
-    backgroundColor: '#E1E4E8',
-    borderRadius: 20,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  avatarText: {
-    color: '#666',
-    fontWeight: 'bold',
-    fontSize: 12,
-  },
-  // 🔍 NEW SEARCH STYLES
-  searchContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#E8EAEF',
-    marginHorizontal: 24,
-    marginTop: 10,
-    marginBottom: 10,
-    paddingHorizontal: 15,
-    paddingVertical: 10,
-    borderRadius: 14,
-  },
-  searchIcon: {
-    marginRight: 10,
-  },
-  searchInput: {
-    flex: 1,
-    fontSize: 16,
-    color: '#333',
-    height: '100%',
-  },
-  listContent: {
-    padding: 20,
-  },
-  emptyState: {
-    alignItems: 'center',
-    marginTop: 80,
-    opacity: 0.8,
-  },
-  emptyText: {
-    color: '#A0A0A0',
-    fontSize: 16,
-    marginTop: 10,
-    fontWeight: '500',
-  },
-  card: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    padding: 20,
-    marginBottom: 16,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-    elevation: 2,
-    borderWidth: 1,
-    borderColor: '#F0F0F0',
-  },
-  cardHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-    alignItems: 'center',
-  },
-  dateText: {
-    color: '#A0A0A0',
-    fontSize: 12,
-    fontWeight: '600',
-    textTransform: 'uppercase',
-  },
-  actions: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  iconBtn: {
-    padding: 4,
-  },
-  noteText: {
-    fontSize: 16,
-    color: '#333',
-    lineHeight: 24,
-    fontWeight: '400',
-  },
-  editInput: {
-    fontSize: 16,
-    color: '#333',
-    lineHeight: 24,
-    minHeight: 50,
-    borderBottomWidth: 1,
-    borderBottomColor: '#0A84FF',
-    paddingBottom: 5,
-  },
-  inputWrapper: {
-    position: 'absolute',
-    bottom: 30,
-    left: 0,
-    right: 0,
-    paddingHorizontal: 20,
-    alignItems: 'center',
-  },
-  floatingBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#222',
-    paddingVertical: 8,
-    paddingHorizontal: 8,
-    borderRadius: 35,
-    width: '100%',
-    maxWidth: 500,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.2,
-    shadowRadius: 20,
-    elevation: 10,
-  },
-  micButton: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: '#444',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginRight: 10,
-  },
-  micButtonActive: {
-    backgroundColor: '#FF453A',
-  },
-  input: {
-    flex: 1,
-    color: '#fff',
-    fontSize: 16,
-    paddingVertical: 10,
-    paddingRight: 10,
-    maxHeight: 100,
-  },
-  sendButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#0A84FF',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginLeft: 10,
-  },
+  container: { flex: 1, backgroundColor: '#F7F9FC' },
+  header: { paddingTop: 60, paddingBottom: 10, paddingHorizontal: 24, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: '#fff' },
+  headerTitle: { fontSize: 28, fontWeight: '800', color: '#1A1A1A', letterSpacing: -0.5 },
+  headerSubtitle: { color: '#8E8E93', fontSize: 13, marginTop: 4, fontWeight: '600' },
+  avatarPlaceholder: { width: 40, height: 40, backgroundColor: '#E1E4E8', borderRadius: 20, justifyContent: 'center', alignItems: 'center' },
+  avatarText: { color: '#666', fontWeight: 'bold', fontSize: 12 },
+  searchContainer: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#E8EAEF', marginHorizontal: 24, marginTop: 10, marginBottom: 10, paddingHorizontal: 15, paddingVertical: 10, borderRadius: 14 },
+  searchIcon: { marginRight: 10 },
+  searchInput: { flex: 1, fontSize: 16, color: '#333', height: '100%' },
+  listContent: { padding: 20 },
+  emptyState: { alignItems: 'center', marginTop: 80, opacity: 0.8 },
+  emptyText: { color: '#A0A0A0', fontSize: 16, marginTop: 10, fontWeight: '500' },
+  card: { backgroundColor: '#FFFFFF', borderRadius: 16, padding: 20, marginBottom: 16, shadowColor: "#000", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.05, shadowRadius: 8, elevation: 2, borderWidth: 1, borderColor: '#F0F0F0' },
+  cardHeader: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8, alignItems: 'flex-start' },
+  dateText: { color: '#A0A0A0', fontSize: 12, fontWeight: '600', textTransform: 'uppercase' },
+  
+  noteTitle: { fontSize: 18, fontWeight: '700', color: '#1A1A1A', marginBottom: 4, lineHeight: 24 },
+  bottomDate: { color: '#CCC', fontSize: 11, fontWeight: '600', marginTop: 10, textTransform: 'uppercase' },
+
+  actions: { flexDirection: 'row', gap: 12 },
+  iconBtn: { padding: 4 },
+  noteText: { fontSize: 16, color: '#333', lineHeight: 24, fontWeight: '400' },
+  editInput: { fontSize: 16, color: '#333', lineHeight: 24, minHeight: 50, borderBottomWidth: 1, borderBottomColor: '#0A84FF', paddingBottom: 5 },
+  inputWrapper: { position: 'absolute', bottom: 30, left: 0, right: 0, paddingHorizontal: 20, alignItems: 'center' },
+  floatingBar: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#222', paddingVertical: 8, paddingHorizontal: 8, borderRadius: 35, width: '100%', maxWidth: 500, shadowColor: "#000", shadowOffset: { width: 0, height: 10 }, shadowOpacity: 0.2, shadowRadius: 20, elevation: 10 },
+  micButton: { width: 48, height: 48, borderRadius: 24, backgroundColor: '#444', justifyContent: 'center', alignItems: 'center', marginRight: 10 },
+  micButtonActive: { backgroundColor: '#FF453A' },
+  input: { flex: 1, color: '#fff', fontSize: 16, paddingVertical: 10, paddingRight: 10, maxHeight: 100 },
+  sendButton: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#0A84FF', justifyContent: 'center', alignItems: 'center', marginLeft: 10 },
 });
