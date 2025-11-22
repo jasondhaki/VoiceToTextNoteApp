@@ -27,9 +27,12 @@ export default function App() {
   const [recording, setRecording] = useState<Audio.Recording | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
 
-  // ✏️ NEW: State for Editing
+  // ✏️ EDIT STATE
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editText, setEditText] = useState('');
+
+  // 🔍 SEARCH STATE (NEW)
+  const [searchQuery, setSearchQuery] = useState('');
 
   useEffect(() => {
     loadNotes();
@@ -56,7 +59,12 @@ export default function App() {
     }
   };
 
-  // --- ✏️ EDIT FUNCTIONS ---
+  // --- FILTER LOGIC (NEW) ---
+  const filteredNotes = notes.filter(note => 
+    note.content.toLowerCase().includes(searchQuery.toLowerCase())
+  );
+
+  // --- EDIT FUNCTIONS ---
   const startEditing = (id: string, currentContent: string) => {
     setEditingId(id);
     setEditText(currentContent);
@@ -171,6 +179,7 @@ export default function App() {
     <View style={styles.container}>
       <StatusBar barStyle="dark-content" />
       
+      {/* HEADER */}
       <View style={styles.header}>
         <View>
           <Text style={styles.headerTitle}>Voice Notes</Text>
@@ -181,21 +190,47 @@ export default function App() {
         </View>
       </View>
 
+      {/* 🔍 NEW: SEARCH BAR */}
+      <View style={styles.searchContainer}>
+        <Ionicons name="search" size={20} color="#999" style={styles.searchIcon} />
+        <TextInput 
+          style={styles.searchInput}
+          placeholder="Search your notes..."
+          placeholderTextColor="#999"
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+        />
+        {searchQuery.length > 0 && (
+          <TouchableOpacity onPress={() => setSearchQuery('')}>
+            <Ionicons name="close-circle" size={20} color="#ccc" />
+          </TouchableOpacity>
+        )}
+      </View>
+
       <ScrollView contentContainerStyle={styles.listContent}>
-        {notes.length === 0 ? (
+        {filteredNotes.length === 0 ? (
           <View style={styles.emptyState}>
-            <Ionicons name="mic-outline" size={80} color="#E0E0E0" />
-            <Text style={styles.emptyText}>Tap the microphone to start</Text>
+             {/* Logic: If searching but no results vs If no notes at all */}
+            {notes.length > 0 && searchQuery.length > 0 ? (
+               <>
+                 <Ionicons name="search-outline" size={60} color="#E0E0E0" />
+                 <Text style={styles.emptyText}>No notes found</Text>
+               </>
+            ) : (
+               <>
+                 <Ionicons name="mic-outline" size={80} color="#E0E0E0" />
+                 <Text style={styles.emptyText}>Tap the microphone to start</Text>
+               </>
+            )}
           </View>
         ) : (
-          notes.map((note) => (
+          filteredNotes.map((note) => (
             <View key={note.id} style={styles.card}>
               <View style={styles.cardHeader}>
                 <Text style={styles.dateText}>{note.date}</Text>
                 
                 {/* ACTIONS BAR */}
                 {editingId === note.id ? (
-                   // Edit Mode Actions
                    <View style={styles.actions}>
                      <TouchableOpacity onPress={saveEdit} style={styles.iconBtn}>
                        <Ionicons name="checkmark-circle" size={22} color="#4CAF50" />
@@ -205,7 +240,6 @@ export default function App() {
                      </TouchableOpacity>
                    </View>
                 ) : (
-                   // Normal Mode Actions
                    <View style={styles.actions}>
                      <TouchableOpacity onPress={() => startEditing(note.id, note.content)} style={styles.iconBtn}>
                        <Ionicons name="pencil-outline" size={18} color="#666" />
@@ -242,7 +276,7 @@ export default function App() {
         behavior={Platform.OS === "ios" ? "padding" : "height"}
         style={styles.inputWrapper}
       >
-        {!editingId && ( // Hide bottom bar when editing a note to avoid clutter
+        {!editingId && ( 
           <View style={styles.floatingBar}>
             <TouchableOpacity 
               onPress={recording ? stopRecording : startRecording} 
@@ -285,7 +319,7 @@ const styles = StyleSheet.create({
   },
   header: {
     paddingTop: 60,
-    paddingBottom: 20,
+    paddingBottom: 10, // Reduced slightly
     paddingHorizontal: 24,
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -317,12 +351,33 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     fontSize: 12,
   },
+  // 🔍 NEW SEARCH STYLES
+  searchContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#E8EAEF',
+    marginHorizontal: 24,
+    marginTop: 10,
+    marginBottom: 10,
+    paddingHorizontal: 15,
+    paddingVertical: 10,
+    borderRadius: 14,
+  },
+  searchIcon: {
+    marginRight: 10,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 16,
+    color: '#333',
+    height: '100%',
+  },
   listContent: {
     padding: 20,
   },
   emptyState: {
     alignItems: 'center',
-    marginTop: 100,
+    marginTop: 80,
     opacity: 0.8,
   },
   emptyText: {
