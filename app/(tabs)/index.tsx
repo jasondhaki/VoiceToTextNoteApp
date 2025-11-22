@@ -8,6 +8,8 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
+  Share // <--- NEW IMPORT
+  ,
   StyleSheet,
   Text,
   TextInput,
@@ -25,12 +27,10 @@ export default function App() {
   const [recording, setRecording] = useState<Audio.Recording | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
 
-  // Load notes when app starts
   useEffect(() => {
     loadNotes();
   }, []);
 
-  // Save notes whenever they change
   useEffect(() => {
     saveNotesToStorage(notes);
   }, [notes]);
@@ -52,24 +52,29 @@ export default function App() {
     }
   };
 
-  // --- 🎙️ VOICE RECORDING LOGIC ---
+  // --- 📤 NEW SHARE FUNCTION ---
+  const handleShare = async (text: string) => {
+    try {
+      await Share.share({
+        message: text,
+      });
+    } catch (error: any) {
+      Alert.alert(error.message);
+    }
+  };
 
+  // --- 🎙️ VOICE RECORDING LOGIC ---
   async function startRecording() {
     try {
-      // 1. Request Permission
       const permission = await Audio.requestPermissionsAsync();
       if (permission.status !== 'granted') {
         Alert.alert("Permission denied", "Enable microphone access in settings to record.");
         return;
       }
-
-      // 2. Setup Audio Mode
       await Audio.setAudioModeAsync({
         allowsRecordingIOS: true,
         playsInSilentModeIOS: true,
       });
-
-      // 3. Start Recording
       const { recording } = await Audio.Recording.createAsync(
         Audio.RecordingOptionsPresets.HIGH_QUALITY
       );
@@ -82,27 +87,22 @@ export default function App() {
 
   async function stopRecording() {
     if (!recording) return;
-
-    setIsProcessing(true); // Show loading spinner
+    setIsProcessing(true);
     setRecording(null);
 
     try {
-      // 1. Stop and get file path
       await recording.stopAndUnloadAsync();
       const uri = recording.getURI(); 
-
       if (!uri) return;
 
-      // 2. Prepare file for upload
       const formData = new FormData();
       formData.append('file', {
         uri: uri,
         type: 'audio/m4a', 
         name: 'audio.m4a',
       } as any);
-      formData.append('model', 'whisper-large-v3'); // Groq's super fast model
+      formData.append('model', 'whisper-large-v3');
 
-      // 3. Send to AI
       const response = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
         method: 'POST',
         headers: {
@@ -113,51 +113,34 @@ export default function App() {
       });
 
       const data = await response.json();
-
       if (data.text) {
-        // Success! Add text to input
         setText(prev => (prev ? prev + " " + data.text : data.text));
       } else {
-        console.log("API Error:", data);
-        Alert.alert("Transcription Failed", "Check your API Key in the code.");
+        Alert.alert("Transcription Failed", "Check your API Key.");
       }
-
     } catch (error) {
-      console.error("Upload error:", error);
       Alert.alert("Error", "Could not connect to the server.");
     } finally {
-      setIsProcessing(false); // Hide spinner
+      setIsProcessing(false);
     }
   }
 
-  // --- UI LOGIC ---
-
   const handleSaveNote = () => {
     if (text.trim().length === 0) return;
-
     const newNote = {
       id: Date.now().toString(),
       content: text,
       date: new Date().toLocaleDateString(),
     };
-
     setNotes([newNote, ...notes]);
     setText('');
   };
 
   const handleDelete = (id: string) => {
-    Alert.alert(
-      "Delete Note",
-      "Are you sure?",
-      [
-        { text: "Cancel", style: "cancel" },
-        { 
-          text: "Delete", 
-          style: "destructive", 
-          onPress: () => setNotes(notes.filter(n => n.id !== id)) 
-        }
-      ]
-    );
+    Alert.alert("Delete Note", "Are you sure?", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Delete", style: "destructive", onPress: () => setNotes(notes.filter(n => n.id !== id)) }
+    ]);
   };
 
   return (
@@ -173,9 +156,17 @@ export default function App() {
             <Text style={styles.noteText}>{note.content}</Text>
             <View style={styles.cardFooter}>
               <Text style={styles.dateText}>{note.date}</Text>
-              <TouchableOpacity onPress={() => handleDelete(note.id)}>
-                <Ionicons name="trash-outline" size={20} color="#ff4444" />
-              </TouchableOpacity>
+              
+              {/* 👇 NEW BUTTONS SECTION 👇 */}
+              <View style={styles.actionButtons}>
+                <TouchableOpacity onPress={() => handleShare(note.content)} style={styles.iconBtn}>
+                  <Ionicons name="share-social-outline" size={20} color="#4a90e2" />
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => handleDelete(note.id)} style={styles.iconBtn}>
+                  <Ionicons name="trash-outline" size={20} color="#ff4444" />
+                </TouchableOpacity>
+              </View>
+              
             </View>
           </View>
         ))}
@@ -187,8 +178,6 @@ export default function App() {
         style={styles.inputWrapper}
       >
         <View style={styles.inputContainer}>
-          
-          {/* MICROPHONE BUTTON */}
           <TouchableOpacity 
             onPress={recording ? stopRecording : startRecording} 
             style={[styles.micButton, recording && styles.micButtonActive]}
@@ -227,8 +216,10 @@ const styles = StyleSheet.create({
   notesList: { flex: 1, paddingHorizontal: 20 },
   card: { backgroundColor: 'white', padding: 20, borderRadius: 15, marginBottom: 15, shadowColor: "#000", shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.1, shadowRadius: 4, elevation: 3 },
   noteText: { fontSize: 16, color: '#333', lineHeight: 24 },
-  cardFooter: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 15, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#f0f0f0' },
+  cardFooter: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 15, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#f0f0f0' },
   dateText: { color: '#aaa', fontSize: 12 },
+  actionButtons: { flexDirection: 'row', gap: 15 }, // Group buttons together
+  iconBtn: { padding: 5 }, // Bigger touch target
   inputWrapper: { position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: 'transparent' },
   inputContainer: { flexDirection: 'row', alignItems: 'center', padding: 15, paddingBottom: 40, backgroundColor: 'white', borderTopWidth: 1, borderTopColor: '#eee' },
   input: { flex: 1, backgroundColor: '#f0f0f0', borderRadius: 25, paddingHorizontal: 20, paddingVertical: 10, marginHorizontal: 10, fontSize: 16, maxHeight: 100 },
