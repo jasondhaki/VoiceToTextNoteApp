@@ -18,7 +18,7 @@ import {
 } from 'react-native';
 
 // 👇👇👇 PASTE YOUR GROQ API KEY HERE 👇👇👇
-const GROQ_API_KEY = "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"; 
+const GROQ_API_KEY = process.env.EXPO_PUBLIC_GROQ_API_KEY;
 // 👆👆👆 KEEP THE QUOTES! 👆👆👆
 
 export default function App() {
