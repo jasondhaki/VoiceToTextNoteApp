@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Audio } from 'expo-av';
+import { useRouter } from 'expo-router';
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -17,55 +17,113 @@ import {
   View
 } from 'react-native';
 
+// FIREBASE IMPORTS ☁️
+import { signOut } from 'firebase/auth';
+import {
+  addDoc,
+  collection,
+  deleteDoc,
+  doc,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  updateDoc
+} from 'firebase/firestore';
+
+// 👇 Go up TWO levels to find the config file
+import { auth, db } from '../../firebaseConfig';
+
 // 🔐 SECURE KEY FROM VAULT
 const GROQ_API_KEY = process.env.EXPO_PUBLIC_GROQ_API_KEY;
 
 export default function App() {
+  const router = useRouter();
   const [notes, setNotes] = useState<any[]>([]);
   const [text, setText] = useState('');
   const [recording, setRecording] = useState<Audio.Recording | null>(null);
   
-  // 🔄 Loading states
   const [isProcessing, setIsProcessing] = useState(false);
   const [isMagicLoading, setIsMagicLoading] = useState<string | null>(null);
-  const [isLoaded, setIsLoaded] = useState(false);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editText, setEditText] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
 
+  // ☁️ 1. LOAD NOTES FROM CLOUD (Real-time Listener)
   useEffect(() => {
-    const load = async () => {
-      try {
-        const storedNotes = await AsyncStorage.getItem('notes');
-        if (storedNotes) setNotes(JSON.parse(storedNotes));
-      } catch (error) {
-        console.log('Error loading notes', error);
-      } finally {
-        setIsLoaded(true);
-      }
-    };
-    load();
+    const user = auth.currentUser;
+    if (!user) return;
+
+    // Query: Get notes for THIS user, ordered by newest first
+    const q = query(
+      collection(db, "users", user.uid, "notes"), 
+      orderBy("createdAt", "desc")
+    );
+
+    // Listener: Runs whenever data changes on the server
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const cloudNotes = snapshot.docs.map(doc => ({
+        id: doc.id,
+        ...doc.data()
+      }));
+      setNotes(cloudNotes);
+    });
+
+    return () => unsubscribe(); // Cleanup when leaving screen
   }, []);
 
-  useEffect(() => {
-    if (isLoaded) saveNotesToStorage(notes);
-  }, [notes, isLoaded]);
+  // ☁️ 2. SAVE NEW NOTE TO CLOUD
+  const handleSaveNote = async () => {
+    if (text.trim().length === 0) return;
+    const user = auth.currentUser;
+    if (!user) return;
 
-  const saveNotesToStorage = async (updatedNotes: any[]) => {
+    const newNoteContent = text;
+    setText(''); // Clear input immediately for speed
+
     try {
-      await AsyncStorage.setItem('notes', JSON.stringify(updatedNotes));
+      // Add to Firestore
+      const docRef = await addDoc(collection(db, "users", user.uid, "notes"), {
+        content: newNoteContent,
+        date: new Date().toLocaleDateString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
+        createdAt: serverTimestamp(), // Server time is safer
+        title: '',
+        tasks: []
+      });
+      
+      // Trigger Magic on the new Cloud ID
+      generateMagic(docRef.id, newNoteContent);
+
     } catch (error) {
-      console.log('Error saving notes', error);
+      Alert.alert("Save Failed", "Check your internet connection.");
     }
   };
 
-  const filteredNotes = notes.filter(note => 
-    note.content.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    (note.title && note.title.toLowerCase().includes(searchQuery.toLowerCase()))
-  );
+  // ☁️ 3. UPDATE NOTE IN CLOUD (Edit / Magic / Tasks)
+  const updateCloudNote = async (id: string, updates: any) => {
+    const user = auth.currentUser;
+    if (!user) return;
+    const noteRef = doc(db, "users", user.uid, "notes", id);
+    await updateDoc(noteRef, updates);
+  };
 
-  // --- 🪄 MAGIC 1: TITLE + TASKS ---
+  // ☁️ 4. DELETE FROM CLOUD
+  const handleDelete = async (id: string) => {
+    Alert.alert("Delete", "Sure?", [
+      { text: "Cancel", style: "cancel" },
+      { 
+        text: "Delete", 
+        style: "destructive", 
+        onPress: async () => {
+          const user = auth.currentUser;
+          if (user) await deleteDoc(doc(db, "users", user.uid, "notes", id));
+        } 
+      }
+    ]);
+  };
+
+  // --- 🪄 MAGIC FUNCTION (Updated for Cloud) ---
   const generateMagic = async (noteId: string, content: string) => {
     if (!GROQ_API_KEY) return;
     setIsMagicLoading(noteId);
@@ -96,13 +154,11 @@ export default function App() {
       const result = JSON.parse(data.choices[0]?.message?.content);
 
       if (result) {
-        setNotes(prevNotes => prevNotes.map(n => 
-          n.id === noteId ? { 
-            ...n, 
-            title: result.title, 
-            tasks: result.tasks ? result.tasks.map((t: string) => ({ text: t, done: false })) : [] 
-          } : n
-        ));
+        // Update the cloud document directly
+        await updateCloudNote(noteId, {
+          title: result.title,
+          tasks: result.tasks ? result.tasks.map((t: string) => ({ text: t, done: false })) : []
+        });
       }
     } catch (error) {
       console.log("Magic failed");
@@ -111,10 +167,10 @@ export default function App() {
     }
   };
 
-  // --- 👔 MAGIC 2: PROFESSIONAL REWRITE ---
+  // --- 👔 PROFESSIONAL REWRITE (Updated for Cloud) ---
   const rewriteNote = async (noteId: string, content: string) => {
     if (!GROQ_API_KEY) return;
-    setIsMagicLoading(noteId); // Reuse loading state
+    setIsMagicLoading(noteId);
 
     try {
       const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
@@ -127,7 +183,7 @@ export default function App() {
           messages: [
             { 
               role: "system", 
-              content: "Rewrite the user's text to be Professional, Clear, and Concise. Fix grammar. Do not add conversational filler like 'Here is the rewritten text'. Just output the new text." 
+              content: "Rewrite professionally. Just output the new text." 
             },
             { role: "user", content: content }
           ],
@@ -136,42 +192,39 @@ export default function App() {
       });
 
       if (!response.ok) throw new Error("API Error");
-
       const data = await response.json();
       const newText = data.choices[0]?.message?.content?.trim();
 
       if (newText) {
-        setNotes(prevNotes => prevNotes.map(n => 
-          n.id === noteId ? { ...n, content: newText } : n
-        ));
+        await updateCloudNote(noteId, { content: newText });
       }
     } catch (error) {
-      Alert.alert("Rewrite Failed", "Could not polish text.");
+      Alert.alert("Rewrite Failed");
     } finally {
       setIsMagicLoading(null);
     }
   };
 
-  // --- TASK TOGGLE ---
-  const toggleTask = (noteId: string, taskIndex: number) => {
-    setNotes(prevNotes => prevNotes.map(note => {
-      if (note.id !== noteId) return note;
-      const newTasks = [...note.tasks];
-      newTasks[taskIndex] = { ...newTasks[taskIndex], done: !newTasks[taskIndex].done };
-      return { ...note, tasks: newTasks };
-    }));
+  // --- TOGGLE TASK (Updated for Cloud) ---
+  const toggleTask = async (noteId: string, taskIndex: number) => {
+    const note = notes.find(n => n.id === noteId);
+    if (!note) return;
+
+    const newTasks = [...note.tasks];
+    newTasks[taskIndex] = { ...newTasks[taskIndex], done: !newTasks[taskIndex].done };
+    
+    await updateCloudNote(noteId, { tasks: newTasks });
   };
 
+  // --- EDIT FUNCTIONS ---
   const startEditing = (id: string, currentContent: string) => {
     setEditingId(id);
     setEditText(currentContent);
   };
 
-  const saveEdit = () => {
+  const saveEdit = async () => {
     if (editingId) {
-      setNotes(prevNotes => prevNotes.map(note => 
-        note.id === editingId ? { ...note, content: editText } : note
-      ));
+      await updateCloudNote(editingId, { content: editText });
       setEditingId(null);
       setEditText('');
     }
@@ -182,6 +235,12 @@ export default function App() {
     setEditText('');
   };
 
+  // --- LOGOUT ---
+  const handleLogout = async () => {
+    await signOut(auth);
+    router.replace('/auth');
+  };
+
   const handleShare = async (text: string) => {
     try {
       await Share.share({ message: text });
@@ -190,14 +249,7 @@ export default function App() {
     }
   };
 
-  const handleDelete = (id: string) => {
-    Alert.alert("Delete", "Sure?", [
-      { text: "Cancel", style: "cancel" },
-      { text: "Delete", style: "destructive", onPress: () => setNotes(prev => prev.filter(n => n.id !== id)) }
-    ]);
-  };
-
-  // --- RECORDING ---
+  // --- RECORDING (Unchanged mostly) ---
   async function startRecording() {
     try {
       const permission = await Audio.requestPermissionsAsync();
@@ -227,8 +279,6 @@ export default function App() {
         body: formData,
       });
 
-      if (!response.ok) throw new Error("Upload Failed");
-
       const data = await response.json();
       if (data.text) setText(prev => (prev ? prev + " " + data.text : data.text));
     } catch (error: any) {
@@ -238,20 +288,10 @@ export default function App() {
     }
   }
 
-  const handleSaveNote = () => {
-    if (text.trim().length === 0) return;
-    const newId = Date.now().toString();
-    const newNote = {
-      id: newId,
-      content: text,
-      date: new Date().toLocaleDateString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
-      title: '',
-      tasks: []
-    };
-    setNotes(prev => [newNote, ...prev]);
-    setText('');
-    generateMagic(newId, text);
-  };
+  const filteredNotes = notes.filter(note => 
+    note.content.toLowerCase().includes(searchQuery.toLowerCase()) ||
+    (note.title && note.title.toLowerCase().includes(searchQuery.toLowerCase()))
+  );
 
   return (
     <View style={styles.container}>
@@ -259,9 +299,12 @@ export default function App() {
       <View style={styles.header}>
         <View>
           <Text style={styles.headerTitle}>Voice Notes</Text>
-          <Text style={styles.headerSubtitle}>{notes.length} notes</Text>
+          <Text style={styles.headerSubtitle}>{notes.length} notes • Cloud Synced ☁️</Text>
         </View>
-        <View style={styles.avatarPlaceholder}><Text style={styles.avatarText}>ME</Text></View>
+        {/* LOGOUT BUTTON */}
+        <TouchableOpacity onPress={handleLogout} style={styles.avatarPlaceholder}>
+           <Ionicons name="log-out-outline" size={20} color="#666" />
+        </TouchableOpacity>
       </View>
 
       <View style={styles.searchContainer}>
@@ -278,19 +321,14 @@ export default function App() {
                 {note.title ? <Text style={styles.noteTitle}>{note.title}</Text> : <Text style={styles.dateText}>{isMagicLoading === note.id ? "✨ AI Working..." : note.date}</Text>}
               </View>
               
-              {/* 🎮 ACTION BUTTONS */}
               {editingId !== note.id && (
                 <View style={styles.actions}>
-                  {/* ✨ Sparkles: Title + Tasks */}
                   <TouchableOpacity onPress={() => generateMagic(note.id, note.content)} style={styles.iconBtn}>
                      <Ionicons name="sparkles" size={18} color="#6C63FF" />
                   </TouchableOpacity>
-                  
-                  {/* 💼 Briefcase: Professional Rewrite */}
                   <TouchableOpacity onPress={() => rewriteNote(note.id, note.content)} style={styles.iconBtn}>
                      <Ionicons name="briefcase-outline" size={18} color="#FFA500" />
                   </TouchableOpacity>
-
                   <TouchableOpacity onPress={() => startEditing(note.id, note.content)} style={styles.iconBtn}><Ionicons name="pencil-outline" size={18} color="#666" /></TouchableOpacity>
                   <TouchableOpacity onPress={() => handleShare(note.content)} style={styles.iconBtn}><Ionicons name="share-outline" size={18} color="#666" /></TouchableOpacity>
                   <TouchableOpacity onPress={() => handleDelete(note.id)} style={styles.iconBtn}><Ionicons name="trash-outline" size={18} color="#FF5252" /></TouchableOpacity>
