@@ -8,8 +8,8 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
-  Share // <--- NEW IMPORT
-  ,
+  Share,
+  StatusBar,
   StyleSheet,
   Text,
   TextInput,
@@ -52,18 +52,15 @@ export default function App() {
     }
   };
 
-  // --- 📤 NEW SHARE FUNCTION ---
   const handleShare = async (text: string) => {
     try {
-      await Share.share({
-        message: text,
-      });
+      await Share.share({ message: text });
     } catch (error: any) {
       Alert.alert(error.message);
     }
   };
 
-  // --- 🎙️ VOICE RECORDING LOGIC ---
+  // --- RECORDING LOGIC (Unchanged) ---
   async function startRecording() {
     try {
       const permission = await Audio.requestPermissionsAsync();
@@ -130,7 +127,7 @@ export default function App() {
     const newNote = {
       id: Date.now().toString(),
       content: text,
-      date: new Date().toLocaleDateString(),
+      date: new Date().toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
     };
     setNotes([newNote, ...notes]);
     setText('');
@@ -145,46 +142,60 @@ export default function App() {
 
   return (
     <View style={styles.container}>
+      <StatusBar barStyle="dark-content" />
+      
+      {/* HEADER */}
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>Voice Notes</Text>
-        <Text style={styles.headerCount}>{notes.length} saved</Text>
+        <View>
+          <Text style={styles.headerTitle}>Voice Notes</Text>
+          <Text style={styles.headerSubtitle}>{notes.length} notes • {new Date().toLocaleDateString()}</Text>
+        </View>
+        <View style={styles.avatarPlaceholder}>
+           <Text style={styles.avatarText}>ME</Text>
+        </View>
       </View>
 
-      <ScrollView style={styles.notesList}>
-        {notes.map((note) => (
-          <View key={note.id} style={styles.card}>
-            <Text style={styles.noteText}>{note.content}</Text>
-            <View style={styles.cardFooter}>
-              <Text style={styles.dateText}>{note.date}</Text>
-              
-              {/* 👇 NEW BUTTONS SECTION 👇 */}
-              <View style={styles.actionButtons}>
-                <TouchableOpacity onPress={() => handleShare(note.content)} style={styles.iconBtn}>
-                  <Ionicons name="share-social-outline" size={20} color="#4a90e2" />
-                </TouchableOpacity>
-                <TouchableOpacity onPress={() => handleDelete(note.id)} style={styles.iconBtn}>
-                  <Ionicons name="trash-outline" size={20} color="#ff4444" />
-                </TouchableOpacity>
-              </View>
-              
-            </View>
+      {/* NOTES LIST */}
+      <ScrollView contentContainerStyle={styles.listContent}>
+        {notes.length === 0 ? (
+          <View style={styles.emptyState}>
+            <Ionicons name="mic-outline" size={80} color="#E0E0E0" />
+            <Text style={styles.emptyText}>Tap the microphone to start</Text>
           </View>
-        ))}
-        <View style={{ height: 100 }} /> 
+        ) : (
+          notes.map((note) => (
+            <View key={note.id} style={styles.card}>
+              <View style={styles.cardHeader}>
+                <Text style={styles.dateText}>{note.date}</Text>
+                <View style={styles.actions}>
+                  <TouchableOpacity onPress={() => handleShare(note.content)} style={styles.iconBtn}>
+                    <Ionicons name="share-outline" size={18} color="#666" />
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={() => handleDelete(note.id)} style={styles.iconBtn}>
+                    <Ionicons name="trash-outline" size={18} color="#FF5252" />
+                  </TouchableOpacity>
+                </View>
+              </View>
+              <Text style={styles.noteText}>{note.content}</Text>
+            </View>
+          ))
+        )}
+        <View style={{ height: 120 }} /> 
       </ScrollView>
 
+      {/* FLOATING INPUT BAR */}
       <KeyboardAvoidingView 
         behavior={Platform.OS === "ios" ? "padding" : "height"}
         style={styles.inputWrapper}
       >
-        <View style={styles.inputContainer}>
+        <View style={styles.floatingBar}>
           <TouchableOpacity 
             onPress={recording ? stopRecording : startRecording} 
             style={[styles.micButton, recording && styles.micButtonActive]}
             disabled={isProcessing}
           >
              {isProcessing ? (
-               <ActivityIndicator color="white" />
+               <ActivityIndicator color="white" size="small" />
              ) : (
                <Ionicons name={recording ? "stop" : "mic"} size={24} color="white" />
              )}
@@ -192,38 +203,167 @@ export default function App() {
           
           <TextInput 
             style={styles.input}
-            placeholder={recording ? "Listening..." : "Type or speak..."}
+            placeholder={recording ? "Listening..." : "Type a note..."}
             value={text}
             onChangeText={setText}
             multiline
             editable={!isProcessing}
+            placeholderTextColor="#999"
           />
           
-          <TouchableOpacity onPress={handleSaveNote} style={styles.sendButton}>
-            <Ionicons name="arrow-up" size={24} color="white" />
-          </TouchableOpacity>
+          {text.length > 0 && (
+            <TouchableOpacity onPress={handleSaveNote} style={styles.sendButton}>
+              <Ionicons name="arrow-up" size={20} color="white" />
+            </TouchableOpacity>
+          )}
         </View>
       </KeyboardAvoidingView>
     </View>
   );
 }
 
+// ✨ NEW MODERN STYLES ✨
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F5F5F5', paddingTop: 60 },
-  header: { paddingHorizontal: 20, marginBottom: 20 },
-  headerTitle: { fontSize: 32, fontWeight: 'bold', color: '#333' },
-  headerCount: { color: '#888', fontSize: 14 },
-  notesList: { flex: 1, paddingHorizontal: 20 },
-  card: { backgroundColor: 'white', padding: 20, borderRadius: 15, marginBottom: 15, shadowColor: "#000", shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.1, shadowRadius: 4, elevation: 3 },
-  noteText: { fontSize: 16, color: '#333', lineHeight: 24 },
-  cardFooter: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 15, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#f0f0f0' },
-  dateText: { color: '#aaa', fontSize: 12 },
-  actionButtons: { flexDirection: 'row', gap: 15 }, // Group buttons together
-  iconBtn: { padding: 5 }, // Bigger touch target
-  inputWrapper: { position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: 'transparent' },
-  inputContainer: { flexDirection: 'row', alignItems: 'center', padding: 15, paddingBottom: 40, backgroundColor: 'white', borderTopWidth: 1, borderTopColor: '#eee' },
-  input: { flex: 1, backgroundColor: '#f0f0f0', borderRadius: 25, paddingHorizontal: 20, paddingVertical: 10, marginHorizontal: 10, fontSize: 16, maxHeight: 100 },
-  micButton: { width: 45, height: 45, borderRadius: 25, backgroundColor: '#ff4757', justifyContent: 'center', alignItems: 'center' },
-  micButtonActive: { backgroundColor: '#ff0000', borderWidth: 3, borderColor: '#ffcccc' },
-  sendButton: { width: 45, height: 45, borderRadius: 25, backgroundColor: '#2ed573', justifyContent: 'center', alignItems: 'center' },
+  container: {
+    flex: 1,
+    backgroundColor: '#F7F9FC', // Very light blue-grey
+  },
+  header: {
+    paddingTop: 60,
+    paddingBottom: 20,
+    paddingHorizontal: 24,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: '#fff',
+  },
+  headerTitle: {
+    fontSize: 28,
+    fontWeight: '800',
+    color: '#1A1A1A',
+    letterSpacing: -0.5,
+  },
+  headerSubtitle: {
+    color: '#8E8E93',
+    fontSize: 13,
+    marginTop: 4,
+    fontWeight: '600',
+  },
+  avatarPlaceholder: {
+    width: 40,
+    height: 40,
+    backgroundColor: '#E1E4E8',
+    borderRadius: 20,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  avatarText: {
+    color: '#666',
+    fontWeight: 'bold',
+    fontSize: 12,
+  },
+  listContent: {
+    padding: 20,
+  },
+  emptyState: {
+    alignItems: 'center',
+    marginTop: 100,
+    opacity: 0.8,
+  },
+  emptyText: {
+    color: '#A0A0A0',
+    fontSize: 16,
+    marginTop: 10,
+    fontWeight: '500',
+  },
+  card: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 20,
+    marginBottom: 16,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
+    borderWidth: 1,
+    borderColor: '#F0F0F0',
+  },
+  cardHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+    alignItems: 'center',
+  },
+  dateText: {
+    color: '#A0A0A0',
+    fontSize: 12,
+    fontWeight: '600',
+    textTransform: 'uppercase',
+  },
+  actions: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  iconBtn: {
+    padding: 4,
+  },
+  noteText: {
+    fontSize: 16,
+    color: '#333',
+    lineHeight: 24,
+    fontWeight: '400',
+  },
+  inputWrapper: {
+    position: 'absolute',
+    bottom: 30,
+    left: 0,
+    right: 0,
+    paddingHorizontal: 20,
+    alignItems: 'center',
+  },
+  floatingBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#222', // Dark floating bar
+    paddingVertical: 8,
+    paddingHorizontal: 8,
+    borderRadius: 35,
+    width: '100%',
+    maxWidth: 500,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.2,
+    shadowRadius: 20,
+    elevation: 10,
+  },
+  micButton: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: '#444',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 10,
+  },
+  micButtonActive: {
+    backgroundColor: '#FF453A', // iOS Red
+  },
+  input: {
+    flex: 1,
+    color: '#fff',
+    fontSize: 16,
+    paddingVertical: 10,
+    paddingRight: 10,
+    maxHeight: 100,
+  },
+  sendButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#0A84FF', // iOS Blue
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginLeft: 10,
+  },
 });
