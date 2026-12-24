@@ -1,50 +1,54 @@
-# Welcome to your Expo app 👋
+# Voice Notes
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+A mobile notes app that turns speech into text, then uses AI to title each note and pull out the tasks.
 
-## Get started
+## Features
 
-1. Install dependencies
+- Record a voice note and get the text back, or type one
+- Automatic short titles and a checklist of tasks found in the note
+- One-tap professional rewrite
+- Search, edit, share and delete notes
+- Sign in, and your notes stay in sync through the cloud
 
-   ```bash
-   npm install
-   ```
+## Tech stack
 
-2. Start the app
+| Part | Tool |
+| --- | --- |
+| App | Expo 54, React Native 0.81, TypeScript, Expo Router |
+| Speech to text | Whisper Large v3 on Groq |
+| Titles, tasks and rewrites | Llama 3.3 70B on Groq |
+| Sign-in and notes | Firebase Auth, Firestore |
 
-   ```bash
-   npx expo start
-   ```
+## Getting started
 
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
+You need Node.js 20 or newer, a Groq API key, and the Expo Go app or an emulator.
 
 ```bash
-npm run reset-project
+git clone https://github.com/jasondhaki/VoiceToTextNoteApp.git
+cd VoiceToTextNoteApp
+npm install
 ```
 
-This command will move the starter code to the **app-example** directory and create a blank **app** directory where you can start developing.
+Create a `.env` file:
 
-## Learn more
+```
+EXPO_PUBLIC_GROQ_API_KEY=your_key
+```
 
-To learn more about developing your project with Expo, look at the following resources:
+To use your own Firebase project, change the settings in `firebaseConfig.js`. Then start the app:
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+```bash
+npx expo start
+```
 
-## Join the community
+## Project structure
 
-Join our community of developers creating universal apps.
+```
+app/(tabs)/index.tsx   Recording, notes and AI features
+app/auth.tsx           Sign-in screen
+firebaseConfig.js      Firebase connection
+```
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+## Before sharing the app
+
+The Groq key is built into the app, so anyone with the app file could extract it. Move the AI calls to a small server before giving the app to other people.
